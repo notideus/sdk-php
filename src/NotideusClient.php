@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Notideus;
 
 use Notideus\Http\ApiClient;
+use Notideus\Resources\BroadcastsResource;
 use Notideus\Resources\ContactsResource;
 use Notideus\Resources\EmailsResource;
 use Notideus\Resources\EventsResource;
 use Notideus\Resources\InboundResource;
+use Notideus\Resources\ListsResource;
 use Notideus\Resources\PlansResource;
+use Notideus\Resources\SegmentsResource;
 use Notideus\Resources\UnsubscribeResource;
 use Notideus\Resources\WebhooksResource;
 
@@ -19,6 +22,9 @@ final class NotideusClient
     private ?EmailsResource $emails = null;
     private ?EventsResource $events = null;
     private ?ContactsResource $contacts = null;
+    private ?ListsResource $lists = null;
+    private ?SegmentsResource $segments = null;
+    private ?BroadcastsResource $broadcasts = null;
     private ?UnsubscribeResource $unsubscribe = null;
     private ?PlansResource $plans = null;
     private ?WebhooksResource $webhooks = null;
@@ -43,6 +49,21 @@ final class NotideusClient
     public function contacts(): ContactsResource
     {
         return $this->contacts ??= new ContactsResource($this->api);
+    }
+
+    public function lists(): ListsResource
+    {
+        return $this->lists ??= new ListsResource($this->api);
+    }
+
+    public function segments(): SegmentsResource
+    {
+        return $this->segments ??= new SegmentsResource($this->api);
+    }
+
+    public function broadcasts(): BroadcastsResource
+    {
+        return $this->broadcasts ??= new BroadcastsResource($this->api);
     }
 
     public function unsubscribe(): UnsubscribeResource

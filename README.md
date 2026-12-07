@@ -81,19 +81,215 @@ Top-level payload fields fill matching template variables; `{{email}}` and `{{ev
 
 ### Contacts
 
+Scopes: `contacts:read` for reads, `contacts:write` for changes.
+
 ```php
-$notideus->contacts()->create(['email', 'properties?', 'topic_ids?']);
+$notideus->contacts()->create(['email', 'properties?', 'list_ids?', 'topic_ids?']);
 $notideus->contacts()->get('jane@example.com');
 $notideus->contacts()->update('jane@example.com', ['properties' => ['plan' => 'pro']]);
 $notideus->contacts()->delete('jane@example.com');
 $notideus->contacts()->unsubscribe('jane@example.com');
 $notideus->contacts()->resubscribe('jane@example.com');
-$notideus->contacts()->bulk([['email', 'properties?'], …]); // up to 1000
+$notideus->contacts()->bulk([['email', 'properties?', 'list_ids?'], …]); // up to 1000
 
 $page = $notideus->contacts()->list(['limit' => 100, 'status' => 'subscribed']);
 if (isset($page['next_cursor'])) {
     $next = $notideus->contacts()->list(['cursor' => $page['next_cursor']]);
 }
+```
+
+Every contact carries `list_ids`, the [lists](#lists) it belongs to. Set them
+from the contact side too:
+
+```php
+// create: adds the new contact to these lists
+$notideus->contacts()->create(['email' => 'jane@example.com', 'list_ids' => [$betaId]]);
+
+// update: list_ids REPLACES the memberships; [] takes the contact out of every list
+$notideus->contacts()->update('jane@example.com', ['list_ids' => [$betaId, $vipId]]);
+$notideus->contacts()->update('jane@example.com', ['list_ids' => []]);
+
+// bulk: list_ids only ADDS memberships, it never removes a contact from a list
+$notideus->contacts()->bulk([
+    ['email' => 'jane@example.com', 'list_ids' => [$betaId]],
+    ['email' => 'ada@example.com', 'properties' => ['plan' => 'pro'], 'list_ids' => [$betaId]],
+]);
+```
+
+A `list_ids` entry that is not one of your lists is a 400 `list_not_found` (on
+bulk, that item alone fails).
+
+### Lists
+
+A list is a set of contacts chosen one by one. Scopes: `contacts:read` for
+reads, `contacts:write` for changes.
+
+```php
+$lists = $notideus->lists()->list();                  // every list (no pagination)
+$beta = $notideus->lists()->create(['name' => 'Beta testers']); // 409 list_exists on a taken name
+$notideus->lists()->get($beta['id']);                 // includes contact_count
+$notideus->lists()->update($beta['id'], ['name' => 'Early access']);
+$notideus->lists()->delete($beta['id']);              // the contacts are kept
+
+// members, paginated like contacts()->list()
+$page = $notideus->lists()->listContacts($beta['id'], ['limit' => 100, 'status' => 'subscribed']);
+
+// add existing contacts by address (up to 1000), one result per address
+$results = $notideus->lists()->addContacts($beta['id'], ['jane@example.com', 'nobody@example.com']);
+// [['index' => 0, 'id' => '…'], ['index' => 1, 'error' => ['code' => 'contact_not_found', …]]]
+
+$notideus->lists()->removeContact($beta['id'], 'jane@example.com'); // the contact is kept
+```
+
+### Segments
+
+A segment is an audience defined by rules, evaluated live each time it is read
+or a broadcast goes out. Scopes: `contacts:read` for reads, `contacts:write`
+for changes.
+
+```php
+$segment = $notideus->segments()->create([
+    'name' => 'Pro customers in France',
+    'match' => 'all', // or 'any'; defaults to 'all'
+    'conditions' => [ // 1 to 20
+        ['field' => 'properties.plan', 'operator' => 'equals', 'value' => 'pro'],
+        ['field' => 'properties.country', 'operator' => 'equals', 'value' => 'FR'],
+        ['field' => 'lists', 'operator' => 'not_contains', 'value' => $betaId],
+    ],
+]);
+
+$notideus->segments()->list();                 // every segment, without counts
+$segment = $notideus->segments()->get($segment['id']);
+$segment['contact_count'];                     // every matching contact, counted now
+$segment['subscribed_count'];                  // those a broadcast would reach
+$notideus->segments()->update($segment['id'], [ // replaces the whole definition
+    'name' => 'Pro customers',
+    'conditions' => [['field' => 'properties.plan', 'operator' => 'equals', 'value' => 'pro']],
+]);
+$notideus->segments()->listContacts($segment['id'], ['limit' => 100]); // matching now, any status
+$notideus->segments()->delete($segment['id']);
+```
+
+`field` is `email`, `properties.<key>`, `status`, `created_at`, `lists` or
+`topics`; `value` is always a string and is left out for `exists` /
+`not_exists`. See the [Segments reference](https://notideus.io/docs/api-reference/segments)
+for the operators each field takes. An invalid definition throws a 400
+`invalid_segment` whose `getFields()` names the faulty part
+(`['conditions[0].operator' => 'invalid']`).
+
+### Broadcasts
+
+A broadcast is a marketing email sent to any mix of lists, segments and topics.
+Each contact gets it once, and only while `subscribed`. Three scopes split the
+lifecycle:
+
+| Scope              | Allows                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `broadcasts:read`  | `list`, `get`, `stats`                                                                   |
+| `broadcasts:write` | `create`, `update` and `delete` drafts                                                   |
+| `broadcasts:send`  | `send`, `schedule` (and `create` with `scheduled_at`), `unschedule`, `cancel`, `test`; `update` or `delete` a scheduled broadcast |
+
+```php
+$page = $notideus->broadcasts()->list(['status' => 'draft', 'limit' => 20]); // { data, next_cursor? }
+$draft = $notideus->broadcasts()->create([
+    'subject' => 'What\'s new in December',
+    'from' => 'Acme <news@acme.com>',
+    'html' => '<p>Hi {{first_name}}</p><a href="{{unsubscribe_url}}">Unsubscribe</a>',
+    'list_ids' => [$betaId],
+    'segment_ids' => [$segment['id']],
+]);
+$notideus->broadcasts()->get($draft['id']);
+
+// only the fields present change; null clears reply_to, html or template_id
+$notideus->broadcasts()->update($draft['id'], ['reply_to' => null, 'segment_ids' => []]);
+
+$notideus->broadcasts()->test($draft['id'], ['marketing@acme.com', 'ceo@acme.com']); // up to 5, 204
+$notideus->broadcasts()->schedule($draft['id'], new DateTimeImmutable('2030-01-15 09:00', new DateTimeZone('UTC')));
+$notideus->broadcasts()->unschedule($draft['id']); // back to draft
+$notideus->broadcasts()->send($draft['id']);       // 202, status "sending"
+$notideus->broadcasts()->cancel($otherId);         // a draft or scheduled broadcast
+$notideus->broadcasts()->delete($otherId);         // a draft or scheduled broadcast
+$stats = $notideus->broadcasts()->stats($draft['id']); // delivered, opens, clicks, open_rate, links, daily…
+```
+
+`schedule()` takes an RFC 3339 string or any `DateTimeInterface` (sent as UTC,
+e.g. `2030-01-15T09:00:00Z`). The content is either `html` or a
+`template_id`, never both, and must contain `{{unsubscribe_url}}`;
+`{{<property key>}}` is replaced by the recipient's contact property.
+
+Before a broadcast can leave (`send`, `schedule`, `create` with
+`scheduled_at`, or editing a scheduled one), it needs a subject and a `from`
+(422 `broadcast_incomplete`, see `getFields()`), then must pass the launch
+check: a 422 `broadcast_not_ready` lists every failure in `getIssues()`:
+
+| Issue                      | Fix                                                     |
+| -------------------------- | ------------------------------------------------------- |
+| `no_audience`              | target at least one list, segment or topic              |
+| `sender_domain_unverified` | use a `from` on one of your verified domains            |
+| `content_empty`            | set `html` or `template_id`                             |
+| `missing_unsubscribe_link` | put `{{unsubscribe_url}}` in the content                |
+| `template_deleted`         | the template can no longer be rendered, pick another    |
+
+Sending, scheduling and test sends also need a verified account email (403
+`email_not_verified`).
+
+### End to end: from a list to a sent campaign
+
+```php
+use Notideus\NotideusClient;
+use Notideus\NotideusException;
+
+// A key with contacts:write and broadcasts:write + broadcasts:send.
+$notideus = new NotideusClient(getenv('NOTIDEUS_API_KEY'));
+
+// 1. A list for the beta programme.
+$beta = $notideus->lists()->create(['name' => 'Beta testers']);
+
+// 2. Upsert contacts straight into it (list_ids only adds memberships here).
+$results = $notideus->contacts()->bulk([
+    ['email' => 'jane@example.com', 'properties' => ['first_name' => 'Jane', 'plan' => 'pro'], 'list_ids' => [$beta['id']]],
+    ['email' => 'john@example.com', 'properties' => ['first_name' => 'John', 'plan' => 'free'], 'list_ids' => [$beta['id']]],
+]);
+foreach ($results as $item) {
+    if (isset($item['error'])) {
+        error_log("contact {$item['index']}: {$item['error']['code']}");
+    }
+}
+
+// 3. The pro-plan testers, as a live segment.
+$proBeta = $notideus->segments()->create([
+    'name' => 'Pro beta testers',
+    'conditions' => [
+        ['field' => 'lists', 'operator' => 'contains', 'value' => $beta['id']],
+        ['field' => 'properties.plan', 'operator' => 'equals', 'value' => 'pro'],
+    ],
+]);
+$reach = $notideus->segments()->get($proBeta['id'])['subscribed_count'];
+
+// 4. A draft broadcast to that segment.
+$broadcast = $notideus->broadcasts()->create([
+    'name' => 'Pro beta: new dashboard',
+    'subject' => 'Your new dashboard is ready',
+    'from' => 'Acme <news@acme.com>',
+    'html' => '<p>Hi {{first_name}},</p><p>Your new dashboard is live.</p>'
+        . '<p><a href="{{unsubscribe_url}}">Unsubscribe</a></p>',
+    'segment_ids' => [$proBeta['id']],
+]);
+$notideus->broadcasts()->test($broadcast['id'], 'marketing@acme.com');
+
+// 5. Send it, and explain why if it cannot leave yet.
+try {
+    $sending = $notideus->broadcasts()->send($broadcast['id']); // status: "sending"
+} catch (NotideusException $e) {
+    match ($e->getErrorCode()) {
+        'broadcast_not_ready' => error_log('fix first: ' . implode(', ', $e->getIssues())),
+        'broadcast_incomplete' => error_log('missing: ' . implode(', ', array_keys($e->getFields()))),
+        default => throw $e,
+    };
+}
+
+// Later: delivery and engagement.
+$stats = $notideus->broadcasts()->stats($broadcast['id']);
 ```
 
 ### Webhooks
@@ -156,8 +352,12 @@ try {
     }
     $e->getStatus(); // HTTP status
     $e->getReason(); // optional admin note on account_suspended
+    $e->getFields(); // ['field' => 'code'] on validation errors, e.g. invalid_segment, broadcast_incomplete
+    $e->getIssues(); // failed launch checks on broadcast_not_ready, e.g. ['no_audience']
 }
 ```
+
+`getFields()` and `getIssues()` return `[]` when the error carries none.
 
 Batch sends never throw per item — inspect the results instead:
 

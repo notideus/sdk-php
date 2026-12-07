@@ -170,7 +170,15 @@ final class ApiClient
         if ($response === null) {
             return new NotideusException('network_error', $e->getMessage(), 0);
         }
-        /** @var array{error?: array{code?: string, message?: string, reason?: string}}|null $payload */
+        /**
+         * @var array{error?: array{
+         *     code?: string,
+         *     message?: string,
+         *     reason?: string,
+         *     fields?: mixed,
+         *     issues?: mixed
+         * }}|null $payload
+         */
         $payload = json_decode((string) $response->getBody(), true);
         $code = is_array($payload) && isset($payload['error']['code'])
             ? (string) $payload['error']['code']
@@ -181,10 +189,61 @@ final class ApiClient
         $reason = is_array($payload) && isset($payload['error']['reason'])
             ? (string) $payload['error']['reason']
             : null;
+        $fields = is_array($payload) ? self::parseFields($payload['error']['fields'] ?? null) : [];
+        $issues = is_array($payload) ? self::parseIssues($payload['error']['issues'] ?? null) : [];
         $retryAfter = $response->hasHeader('Retry-After')
             ? (int) $response->getHeaderLine('Retry-After')
             : null;
 
-        return new NotideusException($code, $message, $response->getStatusCode(), $retryAfter, $reason);
+        return new NotideusException(
+            $code,
+            $message,
+            $response->getStatusCode(),
+            $retryAfter,
+            $reason,
+            $fields,
+            $issues,
+        );
+    }
+
+    /**
+     * `error.fields` maps a request field to a stable code
+     * (`{"conditions[0].operator": "invalid"}`); anything else is ignored.
+     *
+     * @return array<string, string>
+     */
+    private static function parseFields(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $fields = [];
+        foreach ($raw as $field => $code) {
+            if (is_scalar($code)) {
+                $fields[(string) $field] = (string) $code;
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * `error.issues` lists the failed launch checks of `broadcast_not_ready`.
+     *
+     * @return list<string>
+     */
+    private static function parseIssues(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $issues = [];
+        foreach ($raw as $issue) {
+            if (is_string($issue)) {
+                $issues[] = $issue;
+            }
+        }
+
+        return $issues;
     }
 }

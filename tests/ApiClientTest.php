@@ -128,6 +128,102 @@ final class ApiClientTest extends TestCase
         }
     }
 
+    public function testParsesFieldsFromEnvelope(): void
+    {
+        $client = $this->client([
+            new Response(
+                400,
+                [],
+                '{"error":{"code":"invalid_segment","message":"bad operator",'
+                    . '"fields":{"conditions[0].operator":"invalid","name":"required"}}}'
+            ),
+        ]);
+        try {
+            $client->request('POST', '/v1/segments', ['body' => []]);
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame(['conditions[0].operator' => 'invalid', 'name' => 'required'], $e->getFields());
+            self::assertSame([], $e->getIssues());
+        }
+    }
+
+    public function testParsesIssuesFromEnvelope(): void
+    {
+        $client = $this->client([
+            new Response(
+                422,
+                [],
+                '{"error":{"code":"broadcast_not_ready","message":"the broadcast cannot be sent yet",'
+                    . '"issues":["no_audience","sender_domain_unverified","missing_unsubscribe_link"]}}'
+            ),
+        ]);
+        try {
+            $client->request('POST', '/v1/broadcasts/b1/send');
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame(
+                ['no_audience', 'sender_domain_unverified', 'missing_unsubscribe_link'],
+                $e->getIssues()
+            );
+            self::assertSame([], $e->getFields());
+        }
+    }
+
+    public function testFieldsAndIssuesAreEmptyWhenAbsent(): void
+    {
+        $client = $this->client([
+            new Response(404, [], '{"error":{"code":"broadcast_not_found","message":"broadcast not found"}}'),
+        ]);
+        try {
+            $client->request('GET', '/v1/broadcasts/nope');
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame([], $e->getFields());
+            self::assertSame([], $e->getIssues());
+        }
+    }
+
+    public function testIgnoresMalformedFieldsAndIssues(): void
+    {
+        $client = $this->client([
+            new Response(
+                400,
+                [],
+                '{"error":{"code":"bad_request","message":"x","fields":"oops","issues":["no_audience",3,{"a":1}]}}'
+            ),
+        ]);
+        try {
+            $client->request('GET', '/v1/broadcasts');
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame([], $e->getFields());
+            self::assertSame(['no_audience'], $e->getIssues());
+        }
+    }
+
+    public function testFieldsAndIssuesAreEmptyForNonJsonBodies(): void
+    {
+        $client = $this->client([new Response(502, [], '<html>Bad Gateway</html>')]);
+        try {
+            $client->request('POST', '/v1/broadcasts', ['body' => []]);
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame('unknown_error', $e->getErrorCode());
+            self::assertSame([], $e->getFields());
+            self::assertSame([], $e->getIssues());
+        }
+    }
+
+    public function testExceptionConstructorStaysBackwardCompatible(): void
+    {
+        $e = new NotideusException('rate_limited', 'slow down', 429, 7, null);
+
+        self::assertSame('rate_limited', $e->getErrorCode());
+        self::assertSame(7, $e->getRetryAfter());
+        self::assertSame([], $e->getFields());
+        self::assertSame([], $e->getIssues());
+    }
+
     public function testReturnsNullFor204(): void
     {
         $client = $this->client([new Response(204)]);
