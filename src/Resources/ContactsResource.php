@@ -25,8 +25,16 @@ final class ContactsResource
     }
 
     /**
-     * @param array<string, mixed> $params
-     * @return array<string, mixed>
+     * Creates a subscribed contact. `list_ids` adds it to those lists (400
+     * `list_not_found` when one is not the team's).
+     *
+     * @param array{
+     *     email: string,
+     *     properties?: array<string, string>,
+     *     list_ids?: list<string>,
+     *     topic_ids?: list<string>
+     * } $params
+     * @return array<string, mixed> the contact, with its `list_ids` and `subscribed_topic_ids`
      */
     public function create(array $params): array
     {
@@ -46,7 +54,15 @@ final class ContactsResource
     }
 
     /**
-     * @param array<string, mixed> $params
+     * Only the fields present change. `properties` replaces the whole map;
+     * `list_ids` replaces the contact's lists (`[]` removes it from all of
+     * them); `topic_ids` replaces the subscribed topics.
+     *
+     * @param array{
+     *     properties?: array<string, string>,
+     *     list_ids?: list<string>,
+     *     topic_ids?: list<string>
+     * } $params
      * @return array<string, mixed>
      */
     public function update(string $email, array $params): array
@@ -63,7 +79,12 @@ final class ContactsResource
     }
 
     /**
-     * @param list<array<string, mixed>> $contacts
+     * Upserts up to 1000 contacts. Existing contacts keep their status;
+     * `list_ids` only adds memberships (a bulk upsert never takes a contact
+     * out of a list), and an item naming another team's list fails alone
+     * with `list_not_found`.
+     *
+     * @param list<array{email: string, properties?: array<string, string>, list_ids?: list<string>}> $contacts
      * @return list<array{index: int, id?: string, error?: array{code: string, message: string}}>
      */
     public function bulk(array $contacts): array

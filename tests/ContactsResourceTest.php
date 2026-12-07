@@ -59,6 +59,26 @@ final class ContactsResourceTest extends TestCase
         self::assertSame('POST', $history[0]['request']->getMethod());
     }
 
+    public function testCreateSendsListIds(): void
+    {
+        $history = [];
+        $withList = str_replace('"subscribed_topic_ids"', '"list_ids":["0d2e"],"subscribed_topic_ids"', self::CONTACT);
+        $notideus = $this->client([new Response(201, [], $withList)], $history);
+
+        $contact = $notideus->contacts()->create([
+            'email' => 'jane@example.com',
+            'list_ids' => ['0d2e'],
+        ]);
+
+        self::assertSame(['0d2e'], $contact['list_ids']);
+        self::assertSame('POST', $history[0]['request']->getMethod());
+        self::assertSame('/v1/contacts', $history[0]['request']->getUri()->getPath());
+        self::assertSame(
+            '{"email":"jane@example.com","list_ids":["0d2e"]}',
+            (string) $history[0]['request']->getBody()
+        );
+    }
+
     public function testGetUrlEncodesEmail(): void
     {
         $history = [];
@@ -82,6 +102,29 @@ final class ContactsResourceTest extends TestCase
         /** @var array{properties: array<string, string>} $body */
         $body = json_decode((string) $history[0]['request']->getBody(), true);
         self::assertSame(['plan' => 'scale'], $body['properties']);
+    }
+
+    public function testUpdateReplacesListIds(): void
+    {
+        $history = [];
+        $notideus = $this->client([new Response(200, [], self::CONTACT)], $history);
+
+        $notideus->contacts()->update('jane@example.com', ['list_ids' => ['0d2e', '9a41']]);
+
+        self::assertSame('PATCH', $history[0]['request']->getMethod());
+        self::assertSame('/v1/contacts/jane%40example.com', $history[0]['request']->getUri()->getPath());
+        self::assertSame('{"list_ids":["0d2e","9a41"]}', (string) $history[0]['request']->getBody());
+    }
+
+    public function testUpdateWithEmptyListIdsSendsAnEmptyArray(): void
+    {
+        $history = [];
+        $notideus = $this->client([new Response(200, [], self::CONTACT)], $history);
+
+        $notideus->contacts()->update('jane@example.com', ['list_ids' => []]);
+
+        // [] (not null, not omitted) is what removes the contact from every list.
+        self::assertSame('{"list_ids":[]}', (string) $history[0]['request']->getBody());
     }
 
     public function testDeleteResolvesNullOn204(): void
@@ -110,6 +153,29 @@ final class ContactsResourceTest extends TestCase
         self::assertSame('3fa8', $results[0]['id']);
         self::assertSame('bad_request', $results[1]['error']['code']);
         self::assertSame('/v1/contacts/bulk', $history[0]['request']->getUri()->getPath());
+    }
+
+    public function testBulkSendsListIdsPerItem(): void
+    {
+        $history = [];
+        $notideus = $this->client([
+            new Response(200, [], '{"data":[{"index":0,"id":"3fa8"},{"index":1,"error":'
+                . '{"code":"list_not_found","message":"one or more lists do not belong to the team"}}]}'),
+        ], $history);
+
+        $results = $notideus->contacts()->bulk([
+            ['email' => 'jane@example.com', 'list_ids' => ['0d2e']],
+            ['email' => 'ada@example.com', 'properties' => ['plan' => 'pro'], 'list_ids' => ['other-team']],
+        ]);
+
+        self::assertSame('list_not_found', $results[1]['error']['code']);
+        self::assertSame('POST', $history[0]['request']->getMethod());
+        self::assertSame('/v1/contacts/bulk', $history[0]['request']->getUri()->getPath());
+        self::assertSame(
+            '{"contacts":[{"email":"jane@example.com","list_ids":["0d2e"]},'
+                . '{"email":"ada@example.com","properties":{"plan":"pro"},"list_ids":["other-team"]}]}',
+            (string) $history[0]['request']->getBody()
+        );
     }
 
     public function testUnsubscribeAndResubscribe(): void

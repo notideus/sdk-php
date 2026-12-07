@@ -8,12 +8,18 @@ use RuntimeException;
 
 final class NotideusException extends RuntimeException
 {
+    /**
+     * @param array<string, string> $fields
+     * @param list<string> $issues
+     */
     public function __construct(
         private readonly string $errorCode,
         string $message,
         private readonly int $status,
         private readonly ?int $retryAfter = null,
         private readonly ?string $reason = null,
+        private readonly array $fields = [],
+        private readonly array $issues = [],
     ) {
         parent::__construct($message);
     }
@@ -39,5 +45,31 @@ final class NotideusException extends RuntimeException
     public function getReason(): ?string
     {
         return $this->reason;
+    }
+
+    /**
+     * The request fields that were rejected, each mapped to a stable code
+     * (`error.fields` in the envelope), e.g. `['conditions[0].operator' => 'invalid']`
+     * on `invalid_segment` or `['subject' => 'required']` on `broadcast_incomplete`.
+     * Empty when the error names no field.
+     *
+     * @return array<string, string>
+     */
+    public function getFields(): array
+    {
+        return $this->fields;
+    }
+
+    /**
+     * The failed launch checks of a `broadcast_not_ready` error (`error.issues`
+     * in the envelope): `no_audience`, `sender_domain_unverified`,
+     * `content_empty`, `missing_unsubscribe_link`, `template_deleted`.
+     * Empty for every other error.
+     *
+     * @return list<string>
+     */
+    public function getIssues(): array
+    {
+        return $this->issues;
     }
 }
