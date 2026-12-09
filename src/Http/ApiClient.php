@@ -13,7 +13,7 @@ use Notideus\NotideusException;
 final class ApiClient
 {
     private const DEFAULT_BASE_URL = 'https://api.notideus.io';
-    private const VERSION = '2.1.0';
+    private const VERSION = '2.2.0';
 
     private readonly Client $http;
     private readonly int $maxRetries;
