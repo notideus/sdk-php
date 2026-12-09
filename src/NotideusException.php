@@ -20,6 +20,8 @@ final class NotideusException extends RuntimeException
         private readonly ?string $reason = null,
         private readonly array $fields = [],
         private readonly array $issues = [],
+        private readonly ?string $filename = null,
+        private readonly ?int $index = null,
     ) {
         parent::__construct($message);
     }
@@ -71,5 +73,24 @@ final class NotideusException extends RuntimeException
     public function getIssues(): array
     {
         return $this->issues;
+    }
+
+    /**
+     * The rejected file of an attachment error (`blocked_type`, `empty`,
+     * `invalid_filename`, `invalid_content`, `too_large`): its filename.
+     * Null when the error names no file.
+     */
+    public function getFilename(): ?string
+    {
+        return $this->filename;
+    }
+
+    /**
+     * The rejected file's 0-based position in the `attachments` array.
+     * Null when the error names no file.
+     */
+    public function getIndex(): ?int
+    {
+        return $this->index;
     }
 }

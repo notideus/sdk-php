@@ -15,6 +15,9 @@ final class EmailsResource
     /**
      * @param list<string> $params['cc']   Optional CC recipients
      * @param list<string> $params['bcc']  Optional BCC recipients
+     * @param list<array{filename: string, content: string, content_type?: string}> $params['attachments']
+     *        Optional files (max 10, 10 MiB decoded in total): `content` is the base64 of the
+     *        file's bytes; `content_type` is derived from the filename extension when omitted
      * @param bool $params['track_opens']  Opt into open tracking (default false)
      * @param bool $params['track_clicks'] Opt into click tracking (default false)
      * @param array<string, mixed> $params

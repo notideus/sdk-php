@@ -51,6 +51,33 @@ final class EmailsResourceTest extends TestCase
         self::assertSame('req-123', $body['idempotency_key']);
     }
 
+    public function testSendPassesAttachmentsThrough(): void
+    {
+        $history = [];
+        $notideus = $this->client([
+            new Response(201, [], '{"id":"9c2e","status":"queued"}'),
+        ], $history);
+
+        $attachments = [
+            ['filename' => 'facture.pdf', 'content' => base64_encode('%PDF-1.4'), 'content_type' => 'application/pdf'],
+            ['filename' => 'notes.txt', 'content' => 'aGVsbG8='],
+        ];
+        $notideus->emails()->send([
+            'from' => 'Acme Inc <noreply@acme.com>',
+            'to' => ['jane@example.com'],
+            'subject' => 'Your invoice',
+            'html' => '<p>Attached.</p>',
+            'attachments' => $attachments,
+        ]);
+
+        /** @var array{attachments: list<array<string, string>>} $body */
+        $body = json_decode((string) $history[0]['request']->getBody(), true);
+        self::assertSame([
+            ['filename' => 'facture.pdf', 'content' => 'JVBERi0xLjQ=', 'content_type' => 'application/pdf'],
+            ['filename' => 'notes.txt', 'content' => 'aGVsbG8='],
+        ], $body['attachments']);
+    }
+
     public function testSendBatchReturnsPerItemResults(): void
     {
         $history = [];

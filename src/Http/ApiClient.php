@@ -13,7 +13,7 @@ use Notideus\NotideusException;
 final class ApiClient
 {
     private const DEFAULT_BASE_URL = 'https://api.notideus.io';
-    private const VERSION = '2.1.0';
+    private const VERSION = '2.2.0';
 
     private readonly Client $http;
     private readonly int $maxRetries;
@@ -176,7 +176,9 @@ final class ApiClient
          *     message?: string,
          *     reason?: string,
          *     fields?: mixed,
-         *     issues?: mixed
+         *     issues?: mixed,
+         *     filename?: mixed,
+         *     index?: mixed
          * }}|null $payload
          */
         $payload = json_decode((string) $response->getBody(), true);
@@ -191,6 +193,12 @@ final class ApiClient
             : null;
         $fields = is_array($payload) ? self::parseFields($payload['error']['fields'] ?? null) : [];
         $issues = is_array($payload) ? self::parseIssues($payload['error']['issues'] ?? null) : [];
+        $filename = is_array($payload) && is_string($payload['error']['filename'] ?? null)
+            ? $payload['error']['filename']
+            : null;
+        $index = is_array($payload) && is_int($payload['error']['index'] ?? null)
+            ? $payload['error']['index']
+            : null;
         $retryAfter = $response->hasHeader('Retry-After')
             ? (int) $response->getHeaderLine('Retry-After')
             : null;
@@ -203,6 +211,8 @@ final class ApiClient
             $reason,
             $fields,
             $issues,
+            $filename,
+            $index,
         );
     }
 
