@@ -201,6 +201,40 @@ final class ApiClientTest extends TestCase
         }
     }
 
+    public function testAttachmentErrorNamesTheRejectedFile(): void
+    {
+        $client = $this->client([
+            new Response(
+                400,
+                [],
+                '{"error":{"code":"blocked_type","message":"attachments with the .exe extension are not accepted",'
+                . '"fields":{"attachments":"blocked_type"},"filename":"setup.exe","index":0}}'
+            ),
+            new Response(
+                400,
+                [],
+                '{"error":{"code":"too_many","message":"an email carries 10 attachments at most","max":10}}'
+            ),
+        ]);
+        try {
+            $client->request('POST', '/v1/emails', ['body' => []]);
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame('blocked_type', $e->getErrorCode());
+            self::assertSame(['attachments' => 'blocked_type'], $e->getFields());
+            self::assertSame('setup.exe', $e->getFilename());
+            self::assertSame(0, $e->getIndex());
+        }
+        try {
+            $client->request('POST', '/v1/emails', ['body' => []]);
+            self::fail('expected NotideusException');
+        } catch (NotideusException $e) {
+            self::assertSame('too_many', $e->getErrorCode());
+            self::assertNull($e->getFilename());
+            self::assertNull($e->getIndex());
+        }
+    }
+
     public function testFieldsAndIssuesAreEmptyForNonJsonBodies(): void
     {
         $client = $this->client([new Response(502, [], '<html>Bad Gateway</html>')]);
