@@ -15,6 +15,7 @@ use Notideus\Resources\PlansResource;
 use Notideus\Resources\SegmentsResource;
 use Notideus\Resources\UnsubscribeResource;
 use Notideus\Resources\WebhooksResource;
+use Notideus\Resources\WhatsAppResource;
 
 final class NotideusClient
 {
@@ -29,6 +30,7 @@ final class NotideusClient
     private ?PlansResource $plans = null;
     private ?WebhooksResource $webhooks = null;
     private ?InboundResource $inbound = null;
+    private ?WhatsAppResource $whatsapp = null;
 
     /** @param array<string, mixed> $options */
     public function __construct(?string $apiKey = null, array $options = [])
@@ -84,5 +86,10 @@ final class NotideusClient
     public function inbound(): InboundResource
     {
         return $this->inbound ??= new InboundResource($this->api);
+    }
+
+    public function whatsapp(): WhatsAppResource
+    {
+        return $this->whatsapp ??= new WhatsAppResource($this->api);
     }
 }
