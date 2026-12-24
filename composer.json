@@ -1,10 +1,10 @@
 {
     "name": "notideus/notideus-php",
-    "description": "Official PHP SDK for the Notideus email API",
+    "description": "Official PHP SDK for the Notideus email and WhatsApp API",
     "version": "2.2.0",
     "type": "library",
     "license": "MIT",
-    "keywords": ["notideus", "email", "email api", "transactional email", "marketing email", "sdk", "php", "api client"],
+    "keywords": ["notideus", "email", "email api", "transactional email", "marketing email", "whatsapp", "sdk", "php", "api client"],
     "require": {
         "php": ">=8.2",
         "ext-json": "*",

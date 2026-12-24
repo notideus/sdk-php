@@ -44,7 +44,17 @@ final class ApiClient
     }
 
     /**
-     * @param array{query?: array<string, mixed>, body?: array<string, mixed>, authenticated?: bool} $options
+     * `idempotency_key` is sent as the Idempotency-Key header, for endpoints that
+     * read it there; `idempotent` marks a POST the API makes safe to repeat in
+     * some other way.
+     *
+     * @param array{
+     *     query?: array<string, mixed>,
+     *     body?: array<string, mixed>,
+     *     authenticated?: bool,
+     *     idempotency_key?: string|null,
+     *     idempotent?: bool
+     * } $options
      */
     public function request(string $method, string $path, array $options = []): mixed
     {
@@ -58,6 +68,13 @@ final class ApiClient
         if (isset($options['body'])) {
             $opts['json'] = $options['body'];
         }
+        if (isset($options['idempotency_key'])) {
+            $opts['headers']['Idempotency-Key'] = $options['idempotency_key'];
+        }
+        $repeatable = $method !== 'POST'
+            || ($options['idempotent'] ?? false)
+            || trim($options['idempotency_key'] ?? '') !== ''
+            || ($options['body']['idempotency_key'] ?? null) !== null;
 
         $retries = 0;
         $lastFailure = null;
@@ -74,7 +91,7 @@ final class ApiClient
                 return is_array($decoded) ? $decoded : null;
             } catch (ConnectException | RequestException $e) {
                 $lastFailure = $e;
-                if (!$this->shouldRetry($method, $options['body'] ?? null, $retries, $e)) {
+                if (!$this->shouldRetry($repeatable, $retries, $e)) {
                     throw self::toException($e);
                 }
                 $retries++;
@@ -95,7 +112,7 @@ final class ApiClient
     }
 
     /**
-     * Downloads a binary endpoint (raw MIME, attachments). Returns the body
+     * Downloads a binary endpoint (raw MIME, attachments, WhatsApp files). Returns the body
      * contents plus filename (from Content-Disposition) and content type.
      * No retries — binary payloads are not idempotent-safe to re-fetch
      * blindly, and callers can re-invoke cheaply.
@@ -115,32 +132,19 @@ final class ApiClient
             throw self::toException($e);
         }
 
-        $disposition = $response->getHeaderLine('Content-Disposition');
-        $filename = 'download';
-        if (preg_match('/filename="?([^";]+)"?/', $disposition, $m) === 1) {
-            $filename = $m[1];
-        }
-
         return [
             'contents' => (string) $response->getBody(),
-            'filename' => $filename,
+            'filename' => self::dispositionFilename($response->getHeaderLine('Content-Disposition')) ?? 'download',
             'content_type' => $response->getHeaderLine('Content-Type') ?: 'application/octet-stream',
         ];
     }
 
-    /**
-     * @param array<string, mixed>|null $body
-     */
     private function shouldRetry(
-        string $method,
-        ?array $body,
+        bool $repeatable,
         int $retries,
         ConnectException | RequestException $e,
     ): bool {
-        if ($retries >= $this->maxRetries) {
-            return false;
-        }
-        if ($method === 'POST' && ($body['idempotency_key'] ?? null) === null) {
+        if (!$repeatable || $retries >= $this->maxRetries) {
             return false;
         }
         if ($e instanceof ConnectException) {
@@ -213,6 +217,44 @@ final class ApiClient
             $issues,
             $filename,
             $index,
+            is_array($payload) ? self::parseDetails($payload['error'] ?? null) : [],
+        );
+    }
+
+    /**
+     * The name of a download. One with accents comes percent-encoded in
+     * `filename*=` (RFC 6266), the others in `filename=`.
+     */
+    private static function dispositionFilename(string $header): ?string
+    {
+        if (preg_match("/filename\\*=utf-8''([^;\\s]+)/i", $header, $m) === 1) {
+            $name = rawurldecode($m[1]);
+            if (preg_match('//u', $name) === 1) {
+                return $name;
+            }
+        }
+        if (preg_match('/filename="((?:[^"\\\\]|\\\\.)+)"/i', $header, $m) === 1) {
+            return (string) preg_replace('/\\\\(.)/', '$1', $m[1]);
+        }
+
+        return preg_match('/filename=([^";]+)/i', $header, $m) === 1 ? trim($m[1]) : null;
+    }
+
+    /**
+     * What the envelope says beyond the getters of NotideusException, e.g.
+     * `left` and `resets_at` on `wa_allowance_reached`.
+     *
+     * @return array<string, mixed>
+     */
+    private static function parseDetails(mixed $error): array
+    {
+        if (!is_array($error)) {
+            return [];
+        }
+
+        return array_diff_key(
+            $error,
+            array_flip(['code', 'message', 'reason', 'fields', 'issues', 'filename', 'index']),
         );
     }
 

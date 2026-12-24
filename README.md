@@ -1,6 +1,7 @@
 # notideus-php
 
-Official PHP SDK for the [Notideus](https://notideus.io) email API. MIT licensed.
+Official PHP SDK for the [Notideus](https://notideus.io) email and WhatsApp API.
+MIT licensed.
 
 Requires PHP 8.2+. Built on Guzzle — responses are plain associative
 arrays, so payloads from the [API reference](https://notideus.io/docs) work
@@ -347,6 +348,62 @@ $inbox = $notideus->inbound()->messages()->list(['q' => 'billing']);
 $raw = $notideus->inbound()->messages()->raw($inbox['data'][0]['id']); // ['contents', 'filename', 'content_type']
 ```
 
+### WhatsApp
+
+Messages go one at a time from a WhatsApp number connected to your workspace.
+The key needs `whatsapp:send`, and `whatsapp:read` to open files.
+
+```php
+$messages = $notideus->whatsapp()->messages();
+
+$message = $messages->send([
+    'to' => '+33612345678',
+    'template' => ['name' => 'order_shipped', 'language' => 'en', 'variables' => ['order_number' => '1042']],
+    'idempotency_key' => 'order-1042-shipped', // sent as the Idempotency-Key header
+]);
+$messages->get($message['id'])['status']; // 'queued', 'sent', 'delivered', 'read', 'failed'…
+
+// Within 24 hours of the person's last message:
+$messages->send(['to' => $to, 'text' => 'Your parcel arrives tomorrow.']);
+$messages->send(['to' => $to, 'document' => ['url' => 'https://acme.com/1042.pdf', 'filename' => 'Invoice 1042.pdf', 'caption' => 'Your invoice']]);
+$messages->send(['to' => $to, 'image' => ['content' => base64_encode(file_get_contents('shoe.png'))]]);
+$messages->send(['to' => $to, 'audio' => ['url' => 'https://acme.com/hello.ogg', 'voice' => true]]);
+$messages->send(['to' => $to, 'text' => 'When do you want it?', 'buttons' => ['Today', 'Tomorrow']]);
+$messages->send(['to' => $to, 'text' => 'Follow your parcel', 'link' => ['text' => 'Open', 'url' => 'https://acme.com/track/1042']]);
+$messages->send(['to' => $to, 'location' => ['latitude' => 4.05, 'longitude' => 9.7, 'name' => 'Our shop']]);
+$messages->send(['to' => $to, 'contacts' => [['name' => 'Ada Lovelace', 'phones' => ['+33611111111']]]]);
+```
+
+A message holds one thing to send: a `template`, a `text`, a file, a `location`
+or `contacts`. Only a template can leave more than 24 hours after the person's
+last message; anything else then fails with 409 `wa_window_closed`. The
+[API reference](https://notideus.io/docs/api-reference/whatsapp-messages) lists
+the fields, the files WhatsApp accepts and the error codes.
+
+`id` in the `whatsapp.message.received` webhook lets you react to what a
+customer sent, or open its file:
+
+```php
+$messages->react($id, '👍'); // '' takes the reaction back
+
+try {
+    $file = $messages->file($id); // ['contents', 'filename', 'content_type']
+} catch (NotideusException $e) {
+    if ($e->getErrorCode() === 'wa_media_pending') {
+        // still on its way from WhatsApp: try again in $e->getRetryAfter() seconds
+    }
+}
+```
+
+Send your orders to see what each campaign brings in. `sale` is null when the
+buyer is not in your WhatsApp audience, and a `reference` is recorded only once:
+
+```php
+$result = $notideus->whatsapp()->sales()->record([
+    'to' => '+33612345678', 'amount' => 89.9, 'currency' => 'EUR', 'reference' => '1042',
+]); // ['sale', 'created']
+```
+
 ### Hosted unsubscribe (token-based, unauthenticated)
 
 ```php
@@ -380,10 +437,12 @@ try {
     $e->getReason(); // optional admin note on account_suspended
     $e->getFields(); // ['field' => 'code'] on validation errors, e.g. invalid_segment, broadcast_incomplete
     $e->getIssues(); // failed launch checks on broadcast_not_ready, e.g. ['no_audience']
+    $e->getDetails(); // anything else, by name: 'left', 'resets_at'… on wa_allowance_reached
 }
 ```
 
-`getFields()` and `getIssues()` return `[]` when the error carries none.
+`getFields()`, `getIssues()` and `getDetails()` return `[]` when the error
+carries none.
 
 Batch sends never throw per item — inspect the results instead:
 
@@ -405,9 +464,10 @@ still throws.
 
 The SDK retries network errors, 5xx and 429 (honoring `Retry-After`) with
 exponential backoff — but only idempotent requests: reads/writes other than
-POST, and sends that include an `idempotency_key` (matching the API's replay
-semantics, so a retried send never double-sends). Set `max_retries: 0` to
-disable. Binary downloads (raw MIME / attachments) are never retried.
+POST, sends that include an `idempotency_key` (matching the API's replay
+semantics, so a retried send never double-sends), and WhatsApp sales that have a
+`reference`. Set `max_retries: 0` to disable. Binary downloads (raw MIME,
+attachments, WhatsApp files) are never retried.
 
 ## Self-hosting / local development
 

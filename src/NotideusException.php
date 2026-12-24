@@ -11,6 +11,7 @@ final class NotideusException extends RuntimeException
     /**
      * @param array<string, string> $fields
      * @param list<string> $issues
+     * @param array<string, mixed> $details
      */
     public function __construct(
         private readonly string $errorCode,
@@ -22,6 +23,7 @@ final class NotideusException extends RuntimeException
         private readonly array $issues = [],
         private readonly ?string $filename = null,
         private readonly ?int $index = null,
+        private readonly array $details = [],
     ) {
         parent::__construct($message);
     }
@@ -92,5 +94,17 @@ final class NotideusException extends RuntimeException
     public function getIndex(): ?int
     {
         return $this->index;
+    }
+
+    /**
+     * Anything else the API says about the error, by name: `left`, `included`,
+     * `needed` and `resets_at` on `wa_allowance_reached`, for example.
+     * Empty when it says nothing more.
+     *
+     * @return array<string, mixed>
+     */
+    public function getDetails(): array
+    {
+        return $this->details;
     }
 }
